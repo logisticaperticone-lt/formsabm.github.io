@@ -470,12 +470,12 @@
           <option>KEBERLEIN ARIANA</option>
           <option>LEON ABRIL CANDELA</option>
           <option>MARIA FLORENCIA SANTIAGO</option>
-	  <option>MARTIRÉ MAXIMILIANO</option>
           <option>MARQUEZ JOAQUIN</option>
+          <option>MARTIRÉ MAXIMILIANO</option>
           <option>MATIAS VERGE</option>
           <option>MELINAO LUCAS</option>
           <option>MILLAIN BETIANA</option>
-	  <option>MILLICO JESICA</option>
+          <option>MILLICO JESICA</option>
           <option>MORA MATIAS ARIEL</option>
           <option>MORA MAURO</option>
           <option>MORENO FERNANDO</option>
@@ -1976,7 +1976,7 @@ document.addEventListener('change', function(e) {
 // ================================================================
 // CONFIGURACIÓN — PEGÁ TU URL DE APPS SCRIPT ACÁ
 // ================================================================
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwrlVVS0z1KD5LH9txb-Uhh8TAbdSjpwItq66qjod9ZeIGSYN5kZwD0ZZOTNDJRptDq/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzwedBmvkB310om0zrZugZn9KhJWtzWFhk8DV1z_pwn79y1Df5uVzn6dF61KyOuv5OG/exec";
 
 // ================================================================
 // SUBMIT
@@ -2039,26 +2039,20 @@ function submitForm() {
 
   datos.id = 'f' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
 
-  // Guardar SIEMPRE en el celu antes de enviar (por si falla la señal)
+  // 1) Guardar en el celu (nunca se pierde) y mostrar éxito enseguida
   const cola = leerCola();
   cola.push(datos);
   guardarCola(cola);
 
-  const btns = [...document.querySelectorAll('button[onclick="submitForm()"]')];
-  btns.forEach(b => { b.disabled = true; b.dataset.txt = b.textContent; b.textContent = 'Enviando...'; });
+  summary += `<strong>Estado</strong><span id="sendStatus">⏳ Enviando a la planilla…</span>`;
+  document.getElementById('summaryCard').innerHTML = summary;
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  document.getElementById('successScreen').classList.add('show');
+  document.getElementById('progressFill').style.width = '100%';
+  window.scrollTo(0,0);
 
-  enviarPendientes().then(ok => {
-    btns.forEach(b => { b.disabled = false; b.textContent = b.dataset.txt; });
-    if (!ok) {
-      alert('⚠️ No se pudo enviar (sin señal o sin conexión).\nTu respuesta quedó guardada en este celular. NO la cargues de nuevo: abrí el formulario con señal y se enviará sola.');
-      summary += `<strong>Estado</strong><span style="color:#c0392b">PENDIENTE DE ENVÍO (guardado en el celu)</span>`;
-    }
-    document.getElementById('summaryCard').innerHTML = summary;
-    document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
-    document.getElementById('successScreen').classList.add('show');
-    document.getElementById('progressFill').style.width = '100%';
-    window.scrollTo(0,0);
-  });
+  // 2) Enviar en segundo plano (con reintentos automáticos)
+  enviarPendientes();
 }
 
 // ---- Cola de envíos pendientes ----
@@ -2068,28 +2062,67 @@ function leerCola() {
 function guardarCola(c) {
   try { localStorage.setItem('galaxia_pendientes', JSON.stringify(c)); } catch (e) {}
 }
+function setEstadoEnvio(txt, color) {
+  const el = document.getElementById('sendStatus');
+  if (el) { el.textContent = txt; el.style.color = color || ''; }
+}
+
+let enviandoAhora = false;
+let reintentos = 0;
 async function enviarPendientes() {
-  if (!APPS_SCRIPT_URL || APPS_SCRIPT_URL === "PEGAR_URL_AQUI") return false;
-  let cola = leerCola();
-  let todoOk = true;
-  for (const d of [...cola]) {
-    try {
-      // text/plain evita el preflight; no-cors: si resuelve, el request llegó a Google
-      await fetch(APPS_SCRIPT_URL, {
-        method: "POST",
-        mode: "no-cors",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(d)
-      });
-      cola = leerCola().filter(x => x.id !== d.id);
-      guardarCola(cola);
-    } catch (err) {
-      console.warn("Error al enviar a Sheets:", err);
-      todoOk = false;
-      break;
+  if (enviandoAhora) return;
+  if (!APPS_SCRIPT_URL || APPS_SCRIPT_URL === "PEGAR_URL_AQUI") return;
+  enviandoAhora = true;
+  let todoOk = true, confirmado = true, errorServidor = "";
+  try {
+    for (const d of [...leerCola()]) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 60000);
+      try {
+        let ok = false;
+        try {
+          // Modo normal: podemos LEER la respuesta del script (confirmación real)
+          const r = await fetch(APPS_SCRIPT_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(d),
+            signal: ctrl.signal
+          });
+          const j = await r.json();
+          if (j && j.resultado === "ok") ok = true;
+          else { errorServidor = (j && j.mensaje) || "error desconocido"; throw new Error("servidor: " + errorServidor); }
+        } catch (e1) {
+          if (errorServidor) throw e1;           // el script respondió con error → no es problema de señal
+          // Si el navegador no deja leer la respuesta, probamos a ciegas (sin confirmación)
+          await fetch(APPS_SCRIPT_URL, {
+            method: "POST", mode: "no-cors",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(d), signal: ctrl.signal
+          });
+          ok = true; confirmado = false;
+        }
+        clearTimeout(t);
+        if (ok) guardarCola(leerCola().filter(x => x.id !== d.id));
+      } catch (err) {
+        clearTimeout(t);
+        console.warn("Error al enviar a Sheets:", err);
+        todoOk = false;
+        break;
+      }
     }
+  } finally {
+    enviandoAhora = false;
   }
-  return todoOk;
+  if (todoOk) {
+    reintentos = 0;
+    setEstadoEnvio(confirmado ? '✓ Recibido y guardado en la planilla' : '✓ Enviado (sin confirmación del servidor)', '#1e8e3e');
+  } else if (errorServidor) {
+    setEstadoEnvio('⚠️ La planilla no pudo guardarlo (' + errorServidor + '). Quedó guardado en el celu y se reintenta. Avisá a Ivo si no se soluciona.', '#c0392b');
+    if (reintentos < 8) { reintentos++; setTimeout(enviarPendientes, Math.min(60000, 5000 * reintentos)); }
+  } else {
+    setEstadoEnvio('⚠️ Sin señal: quedó guardado en el celu y se reenvía solo. NO lo cargues de nuevo.', '#c0392b');
+    if (reintentos < 8) { reintentos++; setTimeout(enviarPendientes, Math.min(60000, 5000 * reintentos)); }
+  }
 }
 window.addEventListener('online', enviarPendientes);
 window.addEventListener('load', () => { if (leerCola().length) enviarPendientes(); });

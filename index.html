@@ -340,6 +340,20 @@
     margin-bottom: 1rem;
     line-height: 1.5;
   }
+  /* Domicilio: alerta fuerte */
+  .dom-alert { background:#FDECEE; border:2px solid #C1121F; border-radius:8px; padding:.85rem 1rem; margin-bottom:.8rem; font-size:.9rem; line-height:1.5; color:#7F0D16; }
+  .dom-alert-title { font-weight:800; font-size:.95rem; color:#C1121F; margin-bottom:.35rem; letter-spacing:.01em; }
+  .dom-block { margin-top:.8rem; background:#FDECEE; border:3px solid #C1121F; border-radius:10px; padding:1rem; color:#7F0D16; animation: domPulse 1.4s ease-in-out 3; }
+  .dom-block-title { font-weight:800; font-size:1.05rem; color:#C1121F; margin-bottom:.5rem; }
+  .dom-block p { margin:.2rem 0 .5rem; font-size:.92rem; line-height:1.5; }
+  .dom-block ol { margin:.3rem 0 .8rem 1.2rem; padding:0; font-size:.9rem; line-height:1.7; }
+  .dom-block label { display:block; margin-bottom:.3rem; }
+  .dom-block input#f_dom_link { border-color:#C1121F; background:#fff; }
+  .dom-block input#f_dom_link.ok { border-color:#16A34A; background:#F0FDF4; }
+  .dom-link-ok { font-size:.82rem; margin-top:.35rem; min-height:1rem; color:#16A34A; font-weight:600; }
+  .dom-link-bad { color:#C1121F; }
+  .dom-block-foot { margin-top:.7rem; font-size:.82rem; opacity:.85; }
+  @keyframes domPulse { 0%,100% { box-shadow:0 0 0 0 rgba(193,18,31,.0);} 50% { box-shadow:0 0 0 6px rgba(193,18,31,.25);} }
   .warn-box {
     background: #FFF7ED;
     border: 1px solid #FED7AA;
@@ -613,8 +627,26 @@
       </div>
       <div class="field">
         <label>Domicilio <span class="req">*</span></label>
-        <div class="warn-box">⚠️ No mandar "Manzana X casa X" porque resulta IMPOSIBLE de encontrar. Completá con la ubicación que da Google Maps. Cualquier duda escribí al 2994527983.</div>
-        <input type="text" id="f_domicilio" placeholder="Calle, número o ubicación Google Maps">
+        <div class="dom-alert">
+          <div class="dom-alert-title">⛔ NO SE ACEPTAN "MANZANA", "LOTE" NI "CASA" SIN CALLE</div>
+          Si ponés <b>Mz 5 casa 3</b> o <b>Lote 12</b>, <u>no se puede encontrar</u> el cliente.<br>
+          Escribí <b>calle y número</b> como los ve Google Maps. Si no tiene calle, vas a tener que mandar el <b>link de Google Maps</b> (el sistema te lo va a pedir).<br>
+          Dudas: 2994527983.
+        </div>
+        <input type="text" id="f_domicilio" placeholder="Calle y número (ej: Av. Argentina 1234)" oninput="domCheck()" autocomplete="off">
+        <div class="dom-block" id="dom_block" style="display:none">
+          <div class="dom-block-title">🚫 ESA DIRECCIÓN NO SE PUEDE ENCONTRAR</div>
+          <p>Detectamos <b id="dom_palabra"></b> en el domicilio. Con eso <b>no vamos a poder ubicar al cliente</b>, así que <b>es OBLIGATORIO</b> mandar el link de Google Maps de su ubicación.</p>
+          <ol>
+            <li>Abrí <b>Google Maps</b> y buscá / marcá el local del cliente.</li>
+            <li>Tocá <b>Compartir</b> → <b>Copiar enlace</b>.</li>
+            <li>Pegalo acá abajo.</li>
+          </ol>
+          <label for="f_dom_link">Link de Google Maps <span class="req">*</span></label>
+          <input type="text" id="f_dom_link" placeholder="https://maps.app.goo.gl/..." oninput="domCheck()" autocomplete="off" autocapitalize="off" inputmode="url">
+          <div class="dom-link-ok" id="dom_link_ok"></div>
+          <div class="dom-block-foot">¿Preferís no mandar el link? Entonces escribí una dirección con <b>calle y número</b> arriba.</div>
+        </div>
       </div>
     </div>
     <div class="nav-buttons">
@@ -1471,6 +1503,54 @@ function vhMarcar(r) {
   r.bad.forEach(id => document.getElementById(id).classList.add('vh-bad'));
 }
 
+// ================================================================
+// DOMICILIO: detectar "manzana / lote / parcela" y exigir link de Google Maps
+// ================================================================
+const DOM_RIESGO = /\b(manzana|manz|mzna|mza|mz|lotes?|lt|parcela|parc)(?=\b|\d)/;
+const DOM_MAPS = /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(www\.)?google\.[a-z.]+\/maps|maps\.google\.[a-z.]+|share\.google|g\.co\/kgs)\S*$/i;
+
+function domNorm(t) {
+  return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+function domLinkValido(l) { return DOM_MAPS.test(String(l || '').trim()); }
+// Devuelve { riesgo, palabra, linkEnDomicilio }
+function domAnalizar(texto) {
+  const t = domNorm(texto);
+  // si pegaron directamente un link de Maps en el domicilio, no hay problema
+  if (/(maps\.app\.goo\.gl|goo\.gl\/maps|google\.[a-z.]+\/maps|maps\.google\.)/.test(t)) return { riesgo: false, palabra: '', linkEnDomicilio: true };
+  const m = t.match(DOM_RIESGO);
+  return { riesgo: !!m, palabra: m ? '"' + m[0].toUpperCase() + '"' : '', linkEnDomicilio: false };
+}
+// Se llama mientras escriben
+function domCheck() {
+  const dom = document.getElementById('f_domicilio').value;
+  const a = domAnalizar(dom);
+  const box = document.getElementById('dom_block');
+  const inp = document.getElementById('f_dom_link');
+  const ok = document.getElementById('dom_link_ok');
+  if (a.riesgo) {
+    if (box.style.display === 'none') { box.style.display = 'block'; box.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    document.getElementById('dom_palabra').textContent = a.palabra;
+    const v = inp.value.trim();
+    if (!v) { ok.textContent = ''; inp.classList.remove('ok'); }
+    else if (domLinkValido(v)) { ok.textContent = '✓ Link de Google Maps válido'; ok.className = 'dom-link-ok'; inp.classList.add('ok'); }
+    else { ok.textContent = '✗ Ese no parece un link de Google Maps (tiene que empezar con https://maps.app.goo.gl/… o https://www.google.com/maps/…)'; ok.className = 'dom-link-ok dom-link-bad'; inp.classList.remove('ok'); }
+  } else {
+    box.style.display = 'none';
+    inp.value = ''; inp.classList.remove('ok'); ok.textContent = '';
+  }
+}
+// Devuelve '' si está todo bien, o el mensaje de error
+function domValidar() {
+  const dom = document.getElementById('f_domicilio').value.trim();
+  const a = domAnalizar(dom);
+  if (!a.riesgo) return '';
+  const link = document.getElementById('f_dom_link').value.trim();
+  if (!link) return '🚫 El domicilio tiene ' + a.palabra + ' y así NO se puede encontrar. Es OBLIGATORIO pegar el link de Google Maps de la ubicación (o escribir calle y número).';
+  if (!domLinkValido(link)) return '🚫 El link que pegaste no es de Google Maps. En Google Maps tocá Compartir → Copiar enlace y pegalo en el campo rojo.';
+  return '';
+}
+
 function goNext(current) {
 
   if (current === 's0') {
@@ -1512,6 +1592,8 @@ function goNext(current) {
     if (!rs)      { showError('s_alta1', 'Completá la razón social.'); return; }
     if (!loc)     { showError('s_alta1', 'Completá la localidad.'); return; }
     if (!dom)     { showError('s_alta1', 'Completá el domicilio.'); return; }
+    const domErr = domValidar();
+    if (domErr) { showError('s_alta1', domErr); domCheck(); const b = document.getElementById('dom_block'); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     clearError('s_alta1');
     return goSection('s_canal');
   }
@@ -2084,7 +2166,7 @@ document.addEventListener('change', function(e) {
 // ================================================================
 // CONFIGURACIÓN — PEGÁ TU URL DE APPS SCRIPT ACÁ
 // ================================================================
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzcyf7JzplgJ5ijDoMm889t5jCxG91AMvoRoMbSaXHjHQyfrRL1S4Vy4nZ1DwO5HQvm/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw8Ovn5TIHTFI2FM0dxwfgibp_I_fe_uGJLVjHHuwsU53tJBUSKrONhmXzL1TbRP_Np/exec";
 
 // ================================================================
 // SUBMIT
@@ -2110,7 +2192,11 @@ function submitForm() {
     razonsocial:       document.getElementById('f_razonsocial')?.value || "",
     fantasia:          document.getElementById('f_fantasia')?.value || "",
     localidad:         document.getElementById('f_localidad')?.value || "",
-    domicilio:         document.getElementById('f_domicilio')?.value || "",
+    domicilio:         (() => {
+                         const d = (document.getElementById('f_domicilio')?.value || "").trim();
+                         const l = (document.getElementById('f_dom_link')?.value || "").trim();
+                         return (l && domAnalizar(d).riesgo) ? d + " | " + l : d;
+                       })(),
     canal:             state.canal || "",
     subcanal:          document.getElementById('f_subcanal')?.value || "",
     subcanal_cliente:  document.getElementById('f_subcanal_cliente')?.value || "",
